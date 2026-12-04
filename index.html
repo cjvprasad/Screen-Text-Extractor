@@ -62,6 +62,11 @@
   .fc select{width:auto;font-size:12px;padding:3px 4px}
   .badge{font-size:11px;color:var(--accent);font-weight:600}
   .note{font-size:12.5px;color:var(--muted);margin-top:14px}
+  .file-list{display:flex;flex-direction:column;gap:7px;margin-top:10px}
+  .file-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:13px;min-width:0}
+  .file-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .file-delete{color:#dc2626;border-color:#fecaca;padding:3px 10px;flex-shrink:0}
+  .paste-hint{font-size:12px;color:var(--muted);margin-top:8px}
 </style>
 </head>
 <body>
@@ -78,6 +83,8 @@
       </div>
       <input id="file" type="file" accept="video/*,image/*" multiple hidden>
       <div id="fileinfo" class="hint"></div>
+      <div class="paste-hint">Tip: Copy an image, click this page (outside the text box), then press Ctrl + V to add it.</div>
+      <div id="fileList" class="file-list" aria-live="polite"></div>
 
       <div id="stage"><canvas id="preview"></canvas><div id="sel"></div></div>
       <div class="hint" id="cropHint" style="display:none">Optional: drag on the preview to select only the area you want (e.g. skip browser menus). <a href="#" id="clearCrop">Clear selection</a></div>
@@ -101,6 +108,7 @@
       <div class="row" style="margin-top:14px">
         <button class="primary" id="go" disabled>Extract</button>
         <button id="stop" disabled>Stop</button>
+        <button id="clearAll" disabled>Clear all files</button>
       </div>
       <div id="bar"><i></i></div>
       <div id="status"></div>
@@ -123,7 +131,7 @@
     <p class="hint" style="margin-top:-4px">Each frame was classified automatically. Set a frame to <b>Image</b> to keep it as a diagram, <b>Text</b> to read it as text, or <b>Skip</b> to ignore it. The text on the left updates (manual edits there are replaced when you change a frame).</p>
     <div id="gallery"></div>
   </div>
-  <p class="note">Accuracy tip: OCR reads clear, large text best. In Option 1, diagrams are ignored or come out as loose labels. In Option 2, they are saved as images (auto-detection is a best guess, so fix any frame in section 3). For best results on code, select just the code area and keep the recording at full resolution. First run downloads the OCR engine (~15 MB), then it is cached.</p>
+  <p class="note">Accuracy tip: OCR reads clear, large text best. In Option 1, diagrams are ignored or come out as loose labels. In Option 2, they are saved as images (auto-detection is a best guess, so fix any frame in section 3). For best results on code, select just the code area and keep the recording at full resolution. The OCR engine and ZIP library are loaded from a CDN; uploaded media is processed in your browser. For stricter company privacy, host these libraries locally.</p>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
@@ -146,25 +154,112 @@ drop.onclick=()=>fileIn.click();
 drop.onkeydown=e=>{ if(e.key==='Enter'||e.key===' ') fileIn.click(); };
 ['dragover','dragenter'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('over')}));
 ['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('over')}));
-drop.addEventListener('drop',e=>setFiles([...e.dataTransfer.files]));
-fileIn.onchange=()=>setFiles([...fileIn.files]);
+drop.addEventListener('drop',e=>setFiles([...e.dataTransfer.files], true));
+fileIn.onchange=()=>{setFiles([...fileIn.files], true);fileIn.value='';};
 $('interval').oninput=e=>$('ivOut').textContent=(+e.target.value).toFixed(2).replace(/0$/,'');
 $('clearCrop').onclick=e=>{e.preventDefault();crop=null;$('sel').style.display='none';};
 
-async function setFiles(list){
-  list=list.filter(f=>/^(video|image)\//.test(f.type));
-  if(!list.length) return status('Please choose a video or image file.');
-  const vids=list.filter(f=>f.type.startsWith('video/'));
-  videoEl=null;
-  files = vids.length ? [vids[0]] : list;
-  kind = vids.length ? 'video' : 'image';
-  $('fileinfo').textContent = kind==='video' ? files[0].name+' ('+(files[0].size/1048576).toFixed(1)+' MB)' : files.length+' image(s)';
-  crop=null; $('sel').style.display='none';
-  const f = await frameSource(0);
-  const pv=$('preview'); pv.width=f.w; pv.height=f.h; pv.getContext('2d').drawImage(f.el,0,0);
-  $('stage').style.display='block'; $('cropHint').style.display='block';
-  go.disabled=false; status('Ready.');
+function updateFileInfo(){
+  $('fileinfo').textContent = !files.length ? '' :
+    (kind==='video' ? files[0].name+' ('+(files[0].size/1048576).toFixed(1)+' MB)' : files.length+' image(s) selected');
+  $('go').disabled = files.length===0 || running;
+  $('clearAll').disabled = files.length===0 || running;
 }
+function renderFileList(){
+  const container=$('fileList');
+  container.innerHTML='';
+  files.forEach((file,index)=>{
+    const item=document.createElement('div'); item.className='file-item';
+    const name=document.createElement('span'); name.className='file-name';
+    name.textContent=(index+1)+'. '+file.name;
+    const del=document.createElement('button'); del.type='button'; del.className='file-delete';
+    del.textContent='Delete'; del.title='Remove '+file.name;
+    del.onclick=()=>removeFile(index);
+    item.append(name,del); container.appendChild(item);
+  });
+  updateFileInfo();
+}
+async function showFirstFile(){
+  if(!files.length){
+    $('stage').style.display='none'; $('cropHint').style.display='none';
+    $('sel').style.display='none'; crop=null; return;
+  }
+  const f=await frameSource(0);
+  const pv=$('preview'); pv.width=f.w; pv.height=f.h;
+  pv.getContext('2d').clearRect(0,0,pv.width,pv.height);
+  pv.getContext('2d').drawImage(f.el,0,0);
+  if(kind==='image' && f.el.close) f.el.close();
+  $('stage').style.display='block'; $('cropHint').style.display='block';
+}
+async function setFiles(list,append=false){
+  list=list.filter(f=>/^(video|image)\//.test(f.type));
+  if(!list.length) return;
+  const incomingVideos=list.filter(f=>f.type.startsWith('video/'));
+  const incomingImages=list.filter(f=>f.type.startsWith('image/'));
+  if(incomingVideos.length && incomingImages.length){
+    status('Please add either a video or images, not both in the same selection.'); return;
+  }
+  const incomingKind=incomingVideos.length?'video':'image';
+  if(append && files.length && kind!==incomingKind){
+    status('Please remove the current '+(kind==='video'?'video':'images')+' before adding '+(incomingKind==='video'?'a video':'images')+'.');
+    return;
+  }
+  if(!append || !files.length){
+    if(videoURL){URL.revokeObjectURL(videoURL);videoURL=null;}
+    videoEl=null; files=[]; kind=incomingKind;
+  }
+  if(incomingKind==='video'){
+    // This extractor processes one video at a time.
+    files=[incomingVideos[0]]; kind='video';
+  }else{
+    files.push(...incomingImages); kind='image';
+  }
+  crop=null; $('sel').style.display='none';
+  renderFileList();
+  await showFirstFile();
+  status('Ready. Delete individual files before extraction, or press Ctrl + V to add an image.');
+}
+async function removeFile(index){
+  if(running) return;
+  files.splice(index,1);
+  if(kind==='video'){
+    if(videoURL){URL.revokeObjectURL(videoURL);videoURL=null;}
+    videoEl=null;
+  }
+  if(!files.length){
+    kind=null; crop=null; fileIn.value='';
+    renderFileList(); await showFirstFile();
+    status('All uploaded files removed.'); return;
+  }
+  renderFileList(); await showFirstFile();
+  status('File removed. Remaining files are ready.');
+}
+async function clearAllFiles(){
+  if(running) return;
+  files=[]; kind=null; crop=null; fileIn.value='';
+  if(videoURL){URL.revokeObjectURL(videoURL);videoURL=null;}
+  videoEl=null;
+  renderFileList(); await showFirstFile();
+  status('All uploaded and pasted files removed.');
+}
+$('clearAll').onclick=clearAllFiles;
+
+// Paste an image copied from a screenshot, browser, image editor, or clipboard.
+// Do not intercept normal text pastes into the extracted-text editor or other inputs.
+document.addEventListener('paste',e=>{
+  const target=e.target;
+  if(target && (target.closest('textarea,input,[contenteditable="true"]'))) return;
+  const items=[...(e.clipboardData?.items||[])];
+  const imageItems=items.filter(item=>item.type.startsWith('image/'));
+  if(!imageItems.length) return;
+  const pasted=imageItems.map((item,i)=>{
+    const blob=item.getAsFile();
+    if(!blob) return null;
+    const ext=(blob.type.split('/')[1]||'png').replace('jpeg','jpg');
+    return new File([blob],`pasted-image-${Date.now()}-${i+1}.${ext}`,{type:blob.type||'image/png'});
+  }).filter(Boolean);
+  if(pasted.length){e.preventDefault();setFiles(pasted,true);}
+});
 
 /* ---------- crop selection ---------- */
 (function(){
@@ -339,7 +434,7 @@ function autoGroups(){
 
 /* ---------- main run ---------- */
 async function run(){
-  running=true;cancel=false;go.disabled=true;stopBtn.disabled=false;out.value='';frames=[];$('gallery').innerHTML='';refreshStats();
+  running=true;cancel=false;go.disabled=true;stopBtn.disabled=false;$('clearAll').disabled=true;out.value='';frames=[];$('gallery').innerHTML='';refreshStats();
   let worker;
   try{
     status('Loading OCR engine (first time takes a moment)…');
@@ -378,7 +473,7 @@ async function run(){
     const imgs=frames.filter(f=>f.kind==='image').length;
     status((cancel?'Stopped. ':'Done. ')+'Read '+done+' frame(s)'+(skipped?', skipped '+skipped+' unchanged':'')+(mode()==='diagram'?'; kept '+imgs+' diagram image(s). Check section 3 below.':'.'));
   }catch(err){console.error(err);status('Error: '+err.message)}
-  finally{ if(worker) await worker.terminate(); running=false;go.disabled=false;stopBtn.disabled=true; }
+  finally{ if(worker) await worker.terminate(); running=false;stopBtn.disabled=true;updateFileInfo(); }
 }
 go.onclick=run; stopBtn.onclick=()=>{cancel=true};
 
@@ -399,6 +494,7 @@ $('dlzip').onclick=async()=>{
   }
   save('extracted-content.zip','application/zip',await z.generateAsync({type:'blob'}));
 };
+window.addEventListener('beforeunload',()=>{if(videoURL)URL.revokeObjectURL(videoURL);});
 </script>
 </body>
 </html>
