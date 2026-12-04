@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Screen Text Extractor</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --card:#fff; --ink:#15181d; --muted:#5d6673; --line:#e1e5ea;
+    --accent:#2563eb; --accent-ink:#fff; --soft:#eaf1ff; --ok:#15803d; --warn:#b45309;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{--bg:#0f1216; --card:#171b21; --ink:#e8ebf0; --muted:#98a2b0; --line:#2a313b;
+      --accent:#5b8def; --accent-ink:#0b0f14; --soft:#1b2640; --ok:#4ade80; --warn:#fbbf24;}
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  .wrap{max-width:1100px;margin:0 auto;padding:28px 16px 60px}
+  h1{font-size:24px;margin:0 0 4px}
+  .sub{color:var(--muted);margin:0 0 20px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+  .grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+  .grid>*{min-width:0}
+  @media (max-width:820px){.grid{grid-template-columns:minmax(0,1fr)}}
+  #drop{border:2px dashed var(--line);border-radius:12px;padding:28px 16px;text-align:center;cursor:pointer;transition:.15s}
+  #drop.over,#drop:hover{border-color:var(--accent);background:var(--soft)}
+  #drop b{display:block;font-size:16px}
+  #drop span{color:var(--muted);font-size:13px}
+  .opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-top:14px}
+  label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+  label.f output{color:var(--ink);font-weight:600}
+  select,input[type=range]{width:100%}
+  select{padding:6px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+  .chk{display:flex;gap:8px;align-items:center;font-size:14px}
+  button{font:inherit;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:8px 14px;cursor:pointer}
+  button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  #stage{position:relative;margin-top:12px;background:#000;border-radius:8px;overflow:hidden;display:none;user-select:none}
+  #stage canvas{display:block;width:100%;height:auto;cursor:crosshair}
+  #sel{position:absolute;border:2px solid #22d3ee;background:rgba(34,211,238,.15);pointer-events:none;display:none}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+  #bar{height:8px;background:var(--line);border-radius:99px;overflow:hidden;margin-top:12px}
+  #bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+  #status{font-size:13px;color:var(--muted);margin-top:6px;min-height:20px}
+  textarea{width:100%;min-height:420px;resize:vertical;font:13px/1.5 var(--mono);padding:12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);white-space:pre;tab-size:4}
+  h2{font-size:16px;margin:0 0 10px}
+  .stats{font-size:12px;color:var(--muted)}
+  #thumbs{display:flex;gap:8px;overflow-x:auto;margin-top:10px;padding-bottom:4px}
+  #thumbs img{height:54px;border-radius:4px;border:1px solid var(--line)}
+  .modes{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+  .mode{flex:1 1 220px;border:1.5px solid var(--line);border-radius:10px;padding:10px 12px;cursor:pointer;display:flex;gap:10px;align-items:flex-start}
+  .mode:has(input:checked){border-color:var(--accent);background:var(--soft)}
+  .mode b{display:block;font-size:14px}.mode span{font-size:12.5px;color:var(--muted)}
+  #framesCard{margin-top:16px;display:none}
+  #gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+  .fc{border:1.5px solid var(--line);border-radius:10px;padding:8px;background:var(--card)}
+  .fc.image{border-color:var(--accent)} .fc.skip{opacity:.55}
+  .fc img{width:100%;border-radius:6px;display:block;background:#000}
+  .fc .meta{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:6px;font-size:12px;color:var(--muted)}
+  .fc select{width:auto;font-size:12px;padding:3px 4px}
+  .badge{font-size:11px;color:var(--accent);font-weight:600}
+  .note{font-size:12.5px;color:var(--muted);margin-top:14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Screen Text Extractor</h1>
+  <p class="sub">Upload a screen recording or screenshots and pull out the text, including code. Everything runs in your browser; nothing is uploaded.</p>
+
+  <div class="grid">
+    <div class="card">
+      <h2>1. Input</h2>
+      <div id="drop" tabindex="0">
+        <b>Drop a video or images here, or click to choose</b>
+        <span>.webm .mp4 .mov · .png .jpg .webp (several images allowed, in scroll order)</span>
+      </div>
+      <input id="file" type="file" accept="video/*,image/*" multiple hidden>
+      <div id="fileinfo" class="hint"></div>
+
+      <div id="stage"><canvas id="preview"></canvas><div id="sel"></div></div>
+      <div class="hint" id="cropHint" style="display:none">Optional: drag on the preview to select only the area you want (e.g. skip browser menus). <a href="#" id="clearCrop">Clear selection</a></div>
+
+      <div class="opts">
+        <label class="f">Seconds between frames (video) <output id="ivOut">1.0</output>
+          <input id="interval" type="range" min="0.25" max="5" step="0.25" value="1"></label>
+        <label class="f">Background
+          <select id="invert"><option value="auto">Auto-detect dark/light</option><option value="never">Never invert</option><option value="always">Always invert</option></select></label>
+        <label class="f">Language
+          <select id="lang"><option value="eng">English</option></select></label>
+      </div>
+      <div class="opts">
+        <label class="chk"><input type="checkbox" id="dedupe" checked> Remove repeated lines from scrolling</label>
+        <label class="chk"><input type="checkbox" id="indent"> Keep indentation (for code)</label>
+      </div>
+      <div class="modes">
+        <label class="mode"><input type="radio" name="mode" value="text" checked><div><b>Option 1: Text only</b><span>Only the written content (notes, code). Diagrams are ignored.</span></div></label>
+        <label class="mode"><input type="radio" name="mode" value="diagram"><div><b>Option 2: Text + diagrams</b><span>Text as above, and diagrams kept as images placed where they appear.</span></div></label>
+      </div>
+      <div class="row" style="margin-top:14px">
+        <button class="primary" id="go" disabled>Extract</button>
+        <button id="stop" disabled>Stop</button>
+      </div>
+      <div id="bar"><i></i></div>
+      <div id="status"></div>
+      
+    </div>
+
+    <div class="card">
+      <h2>2. Extracted text <span class="stats" id="stats"></span></h2>
+      <textarea id="out" spellcheck="false" placeholder="Text will appear here as frames are processed. You can edit it."></textarea>
+      <div class="row" style="margin-top:10px">
+        <button id="copy">Copy</button>
+        <button id="dl">Download .txt</button>
+        <button id="dlmd">Download .md</button>
+        <button id="dlzip">Download all (zip)</button>
+      </div>
+    </div>
+  </div>
+  <div class="card" id="framesCard">
+    <h2>3. Frames and diagrams</h2>
+    <p class="hint" style="margin-top:-4px">Each frame was classified automatically. Set a frame to <b>Image</b> to keep it as a diagram, <b>Text</b> to read it as text, or <b>Skip</b> to ignore it. The text on the left updates (manual edits there are replaced when you change a frame).</p>
+    <div id="gallery"></div>
+  </div>
+  <p class="note">Accuracy tip: OCR reads clear, large text best. In Option 1, diagrams are ignored or come out as loose labels. In Option 2, they are saved as images (auto-detection is a best guess, so fix any frame in section 3). For best results on code, select just the code area and keep the recording at full resolution. First run downloads the OCR engine (~15 MB), then it is cached.</p>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script>
+/*__CFG__*/
+const CFG = {
+  workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',
+  corePath:   'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.0',
+  langPath:   'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng/4.0.0_best_int',
+};
+/*__END__*/
+
+const $ = id => document.getElementById(id);
+const drop=$('drop'), fileIn=$('file'), go=$('go'), stopBtn=$('stop'), out=$('out');
+let files=[], kind=null, crop=null, running=false, cancel=false;
+
+/* ---------- file intake ---------- */
+drop.onclick=()=>fileIn.click();
+drop.onkeydown=e=>{ if(e.key==='Enter'||e.key===' ') fileIn.click(); };
+['dragover','dragenter'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('over')}));
+['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('over')}));
+drop.addEventListener('drop',e=>setFiles([...e.dataTransfer.files]));
+fileIn.onchange=()=>setFiles([...fileIn.files]);
+$('interval').oninput=e=>$('ivOut').textContent=(+e.target.value).toFixed(2).replace(/0$/,'');
+$('clearCrop').onclick=e=>{e.preventDefault();crop=null;$('sel').style.display='none';};
+
+async function setFiles(list){
+  list=list.filter(f=>/^(video|image)\//.test(f.type));
+  if(!list.length) return status('Please choose a video or image file.');
+  const vids=list.filter(f=>f.type.startsWith('video/'));
+  videoEl=null;
+  files = vids.length ? [vids[0]] : list;
+  kind = vids.length ? 'video' : 'image';
+  $('fileinfo').textContent = kind==='video' ? files[0].name+' ('+(files[0].size/1048576).toFixed(1)+' MB)' : files.length+' image(s)';
+  crop=null; $('sel').style.display='none';
+  const f = await frameSource(0);
+  const pv=$('preview'); pv.width=f.w; pv.height=f.h; pv.getContext('2d').drawImage(f.el,0,0);
+  $('stage').style.display='block'; $('cropHint').style.display='block';
+  go.disabled=false; status('Ready.');
+}
+
+/* ---------- crop selection ---------- */
+(function(){
+  const pv=$('preview'), sel=$('sel'); let start=null;
+  const pos=e=>{const r=pv.getBoundingClientRect();return{x:Math.min(Math.max((e.clientX-r.left)/r.width,0),1),y:Math.min(Math.max((e.clientY-r.top)/r.height,0),1)}};
+  const draw=(a,b)=>{const x=Math.min(a.x,b.x),y=Math.min(a.y,b.y),w=Math.abs(a.x-b.x),h=Math.abs(a.y-b.y);
+    Object.assign(sel.style,{display:'block',left:x*100+'%',top:y*100+'%',width:w*100+'%',height:h*100+'%'});return{x,y,w,h}};
+  pv.addEventListener('pointerdown',e=>{start=pos(e);pv.setPointerCapture(e.pointerId)});
+  pv.addEventListener('pointermove',e=>{if(start)draw(start,pos(e))});
+  pv.addEventListener('pointerup',e=>{if(!start)return;const r=draw(start,pos(e));start=null;
+    if(r.w<.03||r.h<.03){sel.style.display='none';crop=null}else crop=r;});
+})();
+
+/* ---------- frame sources ---------- */
+let videoEl=null, videoURL=null;
+async function loadVideo(file){
+  if(videoURL) URL.revokeObjectURL(videoURL);
+  videoURL=URL.createObjectURL(file);
+  const v=document.createElement('video'); v.muted=true; v.preload='auto'; v.playsInline=true; v.src=videoURL;
+  await new Promise((res,rej)=>{v.onloadedmetadata=res;v.onerror=()=>rej(new Error('This browser cannot decode that video. Try Chrome, or convert to mp4/webm.'))});
+  // MediaRecorder .webm files often report Infinity duration; force the browser to find the real one
+  if(!isFinite(v.duration)){
+    await new Promise(res=>{v.ondurationchange=()=>{if(isFinite(v.duration)){v.ondurationchange=null;res()}};v.currentTime=1e7});
+    await seek(v,0);
+  }
+  return v;
+}
+function seek(v,t){return new Promise(res=>{const h=()=>{v.removeEventListener('seeked',h);res()};v.addEventListener('seeked',h);v.currentTime=t})}
+async function frameSource(i){
+  if(kind==='video'){
+    if(!videoEl) videoEl=await loadVideo(files[0]);
+    await seek(videoEl,0.01);
+    return{el:videoEl,w:videoEl.videoWidth,h:videoEl.videoHeight};
+  }
+  const bmp=await createImageBitmap(files[i]);
+  return{el:bmp,w:bmp.width,h:bmp.height};
+}
+
+/* ---------- image prep ---------- */
+function cropCanvas(el,w,h,invertMode){
+  const c=document.createElement('canvas');
+  const sx=crop?Math.round(crop.x*w):0, sy=crop?Math.round(crop.y*h):0;
+  const sw=crop?Math.round(crop.w*w):w, sh=crop?Math.round(crop.h*h):h;
+  // upscale small areas so tiny text stays legible
+  const scale=sw<1400?Math.min(2,1400/sw):1;
+  c.width=Math.round(sw*scale); c.height=Math.round(sh*scale);
+  const x=c.getContext('2d',{willReadFrequently:true});
+  x.imageSmoothingQuality='high';
+  x.drawImage(el,sx,sy,sw,sh,0,0,c.width,c.height);
+  const d=x.getImageData(0,0,c.width,c.height), p=d.data; let sum=0,n=0;
+  for(let i=0;i<p.length;i+=16){sum+=.299*p[i]+.587*p[i+1]+.114*p[i+2];n++}
+  const dark=sum/n<110;
+  const inv = invertMode==='always' || (invertMode==='auto' && dark);
+  if(inv){ for(let i=0;i<p.length;i+=4){p[i]=255-p[i];p[i+1]=255-p[i+1];p[i+2]=255-p[i+2]} x.putImageData(d,0,0); }
+  return{canvas:c,scale,inverted:inv};
+}
+function signature(el,w,h){ // tiny grayscale fingerprint to skip identical frames
+  const c=document.createElement('canvas'); c.width=48;c.height=27;
+  const x=c.getContext('2d',{willReadFrequently:true}); x.drawImage(el,0,0,w,h,0,0,48,27);
+  const p=x.getImageData(0,0,48,27).data,s=[];for(let i=0;i<p.length;i+=4)s.push(p[i]*.3+p[i+1]*.59+p[i+2]*.11);return s;
+}
+const sigDiff=(a,b)=>{if(!a||!b)return 999;let t=0;for(let i=0;i<a.length;i++)t+=Math.abs(a[i]-b[i]);return t/a.length};
+
+/* ---------- OCR + merging ---------- */
+function frameLines(data,scale,keepIndent){
+  let L=(data.lines||[]).filter(l=>l.text.trim()&&l.confidence>25).map(l=>({t:l.text.replace(/\s+$/,'').trim(),x0:l.bbox.x0/scale,x1:l.bbox.x1/scale}));
+  if(keepIndent&&L.length){
+    const cw=L.map(l=>(l.x1-l.x0)/Math.max(1,l.t.length)).sort((a,b)=>a-b)[Math.floor(L.length/2)]||8;
+    const minX=Math.min(...L.map(l=>l.x0));
+    L.forEach(l=>l.t=' '.repeat(Math.max(0,Math.round((l.x0-minX)/cw)))+l.t);
+  }
+  return L.map(l=>l.t);
+}
+const norm=s=>s.toLowerCase().replace(/\s+/g,'').replace(/[^a-z0-9@{}()<>;=.,"'\/\\_-]/g,'');
+function sim(a,b){ // similarity 0..1 via Levenshtein on normalised strings
+  a=norm(a);b=norm(b); if(a===b)return 1; if(!a||!b)return 0;
+  const m=a.length,n=b.length; if(Math.abs(m-n)>Math.max(m,n)*.4)return 0;
+  let prev=Array.from({length:n+1},(_,i)=>i);
+  for(let i=1;i<=m;i++){const cur=[i];for(let j=1;j<=n;j++)cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));prev=cur}
+  return 1-prev[n]/Math.max(m,n);
+}
+const same=(a,b)=>sim(a,b)>=.8;
+function mergeLines(acc,cur){
+  if(!acc.length) return acc.concat(cur);
+  const tail=Math.min(acc.length,60), base=acc.length-tail;
+  let best={m:0,i:0,p:0};
+  for(let i=0;i<cur.length;i++){
+    for(let p=base;p<acc.length;p++){
+      let m=0; while(i+m<cur.length && p+m<acc.length && same(cur[i+m],acc[p+m])) m++;
+      const strong = m>=2 || (m===1 && norm(cur[i]).length>=14);
+      if(strong && m>best.m) best={m,i,p};
+    }
+  }
+  if(!best.m) return acc.concat(['', '— — —'], cur); // no overlap found: new section
+  if(best.p+best.m>=acc.length-1) return acc.concat(cur.slice(best.i+best.m)); // scrolled down: take new lines
+  return acc; // scrolled back up / unchanged
+}
+
+/* ---------- diagram detection ---------- */
+// Diagrams are built from thin straight strokes (box borders, arrows). Text and code boxes are not.
+function lineScore(canvas){
+  const W=720,H=Math.max(8,Math.round(canvas.height*W/canvas.width)),k=3,T=25,MIN=24;
+  const c=document.createElement('canvas');c.width=W;c.height=H;
+  const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(canvas,0,0,W,H);
+  const p=x.getImageData(0,0,W,H).data,g=new Float32Array(W*H);
+  for(let i=0;i<W*H;i++)g[i]=.299*p[i*4]+.587*p[i*4+1]+.114*p[i*4+2];
+  let hit=0;
+  for(let y=k;y<H-k;y++){let run=0;for(let xx=0;xx<=W;xx++){let e=false;
+    if(xx<W){const v=g[y*W+xx],u=g[(y-k)*W+xx],d=g[(y+k)*W+xx];e=(v-u>T&&v-d>T)||(u-v>T&&d-v>T)}
+    if(e)run++;else{if(run>=MIN)hit+=run;run=0}}}
+  for(let xx=k;xx<W-k;xx++){let run=0;for(let y=0;y<=H;y++){let e=false;
+    if(y<H){const v=g[y*W+xx],l=g[y*W+xx-k],r=g[y*W+xx+k];e=(v-l>T&&v-r>T)||(l-v>T&&r-v>T)}
+    if(e)run++;else{if(run>=MIN)hit+=run;run=0}}}
+  return hit/(W*H)*1000;
+}
+const DIAGRAM_THRESHOLD=5; // tuned on sample recordings; each frame can be overridden in section 3
+
+/* ---------- state ---------- */
+const status=t=>$('status').textContent=t;
+const setBar=f=>$('bar').firstElementChild.style.width=(f*100)+'%';
+function refreshStats(){const t=out.value;$('stats').textContent=t?'· '+t.split('\n').length+' lines, '+t.length+' chars':''}
+out.addEventListener('input',refreshStats);
+let frames=[]; // {label,lines,orig,thumb,score,kind}
+const mode=()=>document.querySelector('input[name=mode]:checked').value;
+document.querySelectorAll('input[name=mode]').forEach(r=>r.onchange=()=>{updateGalleryVisibility();rebuild()});
+$('dedupe').onchange=rebuild; 
+
+function imageNames(){let n=0;return frames.map(f=>(mode()==='diagram'&&f.kind==='image')?'diagram-'+String(++n).padStart(2,'0')+'.png':null)}
+function rebuild(){
+  const names=imageNames(), diag=mode()==='diagram', dedupe=$('dedupe').checked;
+  let acc=[], marks=[];
+  frames.forEach((f,i)=>{
+    const kind=diag?f.kind:'text';
+    if(kind==='skip')return;
+    if(kind==='image'){marks.push({at:acc.length,text:'[Diagram: '+names[i]+' · '+f.label+']'});return}
+    acc=dedupe?mergeLines(acc,f.lines):acc.concat(f.lines,['']);
+  });
+  const res=[];
+  for(let i=0;i<=acc.length;i++){
+    marks.filter(m=>m.at===i).forEach(m=>res.push('',m.text,''));
+    if(i<acc.length)res.push(acc[i]);
+  }
+  out.value=res.join('\n').replace(/\n{3,}/g,'\n\n').trim();
+  refreshStats(); renderGallery(names);
+}
+function updateGalleryVisibility(){$('framesCard').style.display=(mode()==='diagram'&&frames.length)?'block':'none'}
+function renderGallery(names){
+  const g=$('gallery'); g.innerHTML='';
+  frames.forEach((f,i)=>{
+    const d=document.createElement('div');d.className='fc '+f.kind;
+    const im=document.createElement('img');im.src=f.thumb;d.appendChild(im);
+    const m=document.createElement('div');m.className='meta';
+    const l=document.createElement('span');l.textContent=f.label+(names&&names[i]?' → '+names[i]:'');
+    const sel=document.createElement('select');
+    [['text','Text'],['image','Image (diagram)'],['skip','Skip']].forEach(([v,t])=>{const o=document.createElement('option');o.value=v;o.textContent=t;if(f.kind===v)o.selected=true;sel.appendChild(o)});
+    sel.onchange=()=>{f.kind=sel.value;rebuild()};
+    m.append(l,sel);d.appendChild(m);g.appendChild(d);
+  });
+  updateGalleryVisibility();
+}
+function autoGroups(){
+  // Consecutive diagram frames are usually the same diagram while scrolling: keep the sharpest one, skip the rest.
+  let i=0;
+  while(i<frames.length){
+    if(frames[i].score<DIAGRAM_THRESHOLD){frames[i].kind='text';i++;continue}
+    let j=i;while(j+1<frames.length&&frames[j+1].score>=DIAGRAM_THRESHOLD)j++;
+    let best=i;for(let k=i;k<=j;k++)if(frames[k].lines.length>frames[best].lines.length)best=k;
+    for(let k=i;k<=j;k++)frames[k].kind=(k===best)?'image':'skip';
+    i=j+1;
+  }
+}
+
+/* ---------- main run ---------- */
+async function run(){
+  running=true;cancel=false;go.disabled=true;stopBtn.disabled=false;out.value='';frames=[];$('gallery').innerHTML='';refreshStats();
+  let worker;
+  try{
+    status('Loading OCR engine (first time takes a moment)…');
+    worker=await Tesseract.createWorker($('lang').value,1,{workerPath:CFG.workerPath,corePath:CFG.corePath,langPath:CFG.langPath,gzip:true,
+      logger:m=>{if(m.status==='loading language traineddata'||m.status==='loading tesseract core')status('Loading OCR engine… '+Math.round((m.progress||0)*100)+'%')}});
+    await worker.setParameters({tessedit_pageseg_mode:'6',preserve_interword_spaces:'1'});
+    const keepIndent=$('indent').checked, invertMode=$('invert').value, iv=+$('interval').value;
+    let lastSig=null, done=0, skipped=0;
+    const jobs=[];
+    if(kind==='video'){ if(!videoEl) videoEl=await loadVideo(files[0]); for(let t=0.05;t<videoEl.duration;t+=iv) jobs.push(t); }
+    else files.forEach((_,i)=>jobs.push(i));
+
+    for(const job of jobs){
+      if(cancel)break;
+      let el,w,h,label;
+      if(kind==='video'){await seek(videoEl,job);el=videoEl;w=videoEl.videoWidth;h=videoEl.videoHeight;label=job.toFixed(1)+'s'}
+      else{el=await createImageBitmap(files[job]);w=el.width;h=el.height;label=files[job].name}
+      const sig=signature(el,w,h);
+      if(kind==='video' && sigDiff(sig,lastSig)<1.5){skipped++;setBar((done+skipped)/jobs.length);continue}
+      lastSig=sig;
+      // untouched crop, kept for diagram images
+      const orig=document.createElement('canvas');
+      const sx=crop?Math.round(crop.x*w):0, sy=crop?Math.round(crop.y*h):0, sw=crop?Math.round(crop.w*w):w, sh=crop?Math.round(crop.h*h):h;
+      orig.width=sw;orig.height=sh;orig.getContext('2d').drawImage(el,sx,sy,sw,sh,0,0,sw,sh);
+      const {canvas}=cropCanvas(el,w,h,invertMode);
+      status('Reading frame '+(done+1)+' ('+label+')…');
+      const {data}=await worker.recognize(canvas);
+      const lines=frameLines(data,canvas.width/sw,keepIndent);
+      const score=lineScore(orig);
+      const th=document.createElement('canvas');th.width=320;th.height=Math.round(320*sh/sw);th.getContext('2d').drawImage(orig,0,0,th.width,th.height);
+      frames.push({label,lines,orig,score,thumb:th.toDataURL('image/jpeg',.7),kind:score>=DIAGRAM_THRESHOLD?'image':'text'});
+      done++;setBar((done+skipped)/jobs.length);
+      if(mode()==='text'||done%1===0){ rebuild(); out.scrollTop=out.scrollHeight; }
+    }
+    autoGroups(); rebuild(); setBar(1);
+    const imgs=frames.filter(f=>f.kind==='image').length;
+    status((cancel?'Stopped. ':'Done. ')+'Read '+done+' frame(s)'+(skipped?', skipped '+skipped+' unchanged':'')+(mode()==='diagram'?'; kept '+imgs+' diagram image(s). Check section 3 below.':'.'));
+  }catch(err){console.error(err);status('Error: '+err.message)}
+  finally{ if(worker) await worker.terminate(); running=false;go.disabled=false;stopBtn.disabled=true; }
+}
+go.onclick=run; stopBtn.onclick=()=>{cancel=true};
+
+/* ---------- outputs ---------- */
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(out.value);status('Copied to clipboard.')}catch{out.select();document.execCommand('copy');status('Copied.')}};
+function save(name,type,data){const a=document.createElement('a');a.href=URL.createObjectURL(data instanceof Blob?data:new Blob([data],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+const toMd=t=>'```\n'+t.replace(/\n\[Diagram: (diagram-\d+)\.png[^\]]*\]\n/g,'\n```\n\n![$1](images/$1.png)\n\n```\n')+'\n```\n';
+$('dl').onclick=()=>save('extracted-text.txt','text/plain',out.value);
+$('dlmd').onclick=()=>save('extracted-text.md','text/markdown',toMd(out.value).replace(/```\n\n```\n/g,''));
+$('dlzip').onclick=async()=>{
+  if(typeof JSZip==='undefined')return status('Zip library failed to load (check your internet connection).');
+  const z=new JSZip(); z.file('extracted-text.txt',out.value); z.file('extracted-text.md',toMd(out.value).replace(/```\n\n```\n/g,''));
+  if(mode()==='diagram'){
+    const names=imageNames();
+    for(let i=0;i<frames.length;i++) if(names[i]){
+      const b=await new Promise(r=>frames[i].orig.toBlob(r,'image/png')); z.file('images/'+names[i],b);
+    }
+  }
+  save('extracted-content.zip','application/zip',await z.generateAsync({type:'blob'}));
+};
+</script>
+</body>
+</html>
